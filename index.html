@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+body { margin: 0; overflow: hidden; }
+#page-counter {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  color: #f2ead0;
+  font-family: monospace;
+  font-size: 18px;
+  z-index: 10;
+  background: rgba(0,0,0,0.5);
+  padding: 6px 10px;
+  border-radius: 4px;
+}
+</style>
+<style>
+#static-overlay {
+  position: absolute;
+  top: 0; left: 0; width: 100%; height: 100%;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+#danger-vignette {
+  position: absolute;
+  top: 0; left: 0; width: 100%; height: 100%;
+  z-index: 29;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(120,0,0,0.55) 100%);
+  transition: opacity 0.3s;
+}
+#gameover-screen {
+  position: absolute;
+  top: 0; left: 0; width: 100%; height: 100%;
+  z-index: 50;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: #000;
+  color: #ddd;
+  font-family: 'Courier New', monospace;
+  text-align: center;
+}
+#gameover-static {
+  position: absolute;
+  top: 0; left: 0; width: 100%; height: 100%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='gs'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23gs)'/%3E%3C/svg%3E");
+  animation: static-jitter 0.08s steps(3) infinite;
+  opacity: 0.9;
+}
+@keyframes static-jitter {
+  0% { transform: translate(0,0); }
+  33% { transform: translate(-1px,1px); }
+  66% { transform: translate(1px,-1px); }
+}
+#gameover-face {
+  position: relative;
+  z-index: 1;
+  width: 220px; height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, #2a2a2a 0%, #0a0a0a 70%);
+  box-shadow: 0 0 60px 20px rgba(255,255,255,0.05);
+  margin-bottom: 30px;
+}
+#gameover-text {
+  position: relative;
+  z-index: 1;
+  font-size: 28px;
+  letter-spacing: 4px;
+  text-shadow: 0 0 8px rgba(255,255,255,0.4);
+  margin-bottom: 24px;
+}
+#restart-button {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  background: #1a1a1a;
+  color: #ddd;
+  border: 1px solid #555;
+  padding: 12px 28px;
+  font-family: 'Courier New', monospace;
+  font-size: 16px;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+#restart-button:hover {
+  background: #333;
+}
+</style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.165.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.165.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="page-counter">Pagine: 0/8</div>
+  <div id="static-overlay"></div>
+  <div id="danger-vignette"></div>
+  <div id="gameover-screen">
+    <div id="gameover-static"></div>
+    <div id="gameover-face"></div>
+    <div id="gameover-text">NON GUARDARLO PIÙ</div>
+    <button id="restart-button">RIPROVA</button>
+  </div>
+  <script type="module">
+import * as THREE from 'three';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const gltfLoader = new GLTFLoader();
+const screenWidth = window.innerWidth;
+const screenHeight = window.innerHeight;
+const aspect = screenWidth / screenHeight;
+const camera = new THREE.PerspectiveCamera(75, aspect, 0.1, 1000);
+window.camera = camera;
+camera.position.y = 1.6;
+const scene = new THREE.Scene();
+window.scene = scene;
+const renderer = new THREE.WebGLRenderer();
+renderer.setSize(screenWidth, screenHeight);
+document.body.appendChild(renderer.domElement);
+
+const loader = new THREE.TextureLoader();
+const texture = loader.load('textures/skybox.png');
+texture.mapping = THREE.EquirectangularReflectionMapping;
+texture.colorSpace = THREE.SRGBColorSpace;
+scene.background = texture;
+
+const controls = new PointerLockControls(camera, document.body);
+document.addEventListener('click', () => {
+  controls.lock();
+  if (audioListener.context.state === 'suspended') {
+    audioListener.context.resume();
+  }
+});
+
+const keys = { w: false, a: false, s: false, d: false };
+document.addEventListener('keydown', (e) => {
+  if (e.code === "KeyW") keys.w = true;
+  if (e.code === "KeyS") keys.s = true;
+  if (e.code === "KeyA") keys.a = true;
+  if (e.code === "KeyD") keys.d = true;
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code === "KeyW") keys.w = false;
+  if (e.code === "KeyS") keys.s = false;
+  if (e.code === "KeyA") keys.a = false;
+  if (e.code === "KeyD") keys.d = false;
+});
+
+let baseSpeed = 0.05;
+let speed = baseSpeed;
+let speedBoostActive = false;
+function activateSpeedBoost() {
+  if (speedBoostActive) return;
+  speedBoostActive = true;
+  speed = baseSpeed * 1.5;
+  setTimeout(() => {
+    speed = baseSpeed;
+    speedBoostActive = false;
+  }, 10000);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+    activateSpeedBoost();
+  }
+});
+
+const forward = new THREE.Vector3();
+const right = new THREE.Vector3();
+
+const audioListener = new THREE.AudioListener();
+camera.add(audioListener);
+const audioLoader = new THREE.AudioLoader();
+
+const ambientSound = new THREE.Audio(audioListener);
+audioLoader.load('sounds/ambient.wav', (buffer) => {
+  ambientSound.setBuffer(buffer);
+  ambientSound.setLoop(true);
+  ambientSound.setVolume(0.35);
+  ambientSound.play();
+});
+
+const walkSound = new THREE.Audio(audioListener);
+let walkSoundReady = false;
+audioLoader.load('sounds/walk.wav', (buffer) => {
+  walkSound.setBuffer(buffer);
+  walkSound.setLoop(true);
+  walkSound.setVolume(0.5);
+  walkSoundReady = true;
+});
+
+function updateFootsteps(isMoving) {
+  if (!walkSoundReady) return;
+  if (isMoving && !walkSound.isPlaying) {
+    walkSound.play();
+  } else if (!isMoving && walkSound.isPlaying) {
+    walkSound.stop();
+  }
+}
+
+const slenderDrone = new THREE.PositionalAudio(audioListener);
+let slenderDroneBuffer = null;
+audioLoader.load('sounds/anbient_horror.wav', (buffer) => {
+  slenderDroneBuffer = buffer;
+});
+
+const staticSound = new THREE.Audio(audioListener);
+let staticSoundReady = false;
+audioLoader.load('sounds/static.wav', (buffer) => {
+  staticSound.setBuffer(buffer);
+  staticSound.setLoop(true);
+  staticSound.setVolume(0);
+  staticSoundReady = true;
+  staticSound.play();
+});
+
+let lookingSince = null;
+const GAME_OVER_LOOK_MS = 10000;
+const TOUCH_DISTANCE = 1.4;
+let gameOverTriggered = false;
+
+function updateStatic() {
+  if (!staticSoundReady || !slendermanActive || gameOverTriggered) {
+    if (!gameOverTriggered) {
+      const staticEl = document.getElementById('static-overlay');
+      const dangerEl = document.getElementById('danger-vignette');
+      if (staticEl) staticEl.style.opacity = 0;
+      if (dangerEl) dangerEl.style.opacity = 0;
+    }
+    return;
+  }
+
+  const looking = isLookingAtSlenderman();
+  const distance = slenderman ? camera.position.distanceTo(slenderman.position) : Infinity;
+
+  if (looking) {
+    if (lookingSince === null) lookingSince = performance.now();
+  } else {
+    lookingSince = null;
+  }
+
+  if (distance < TOUCH_DISTANCE) {
+    triggerGameOver('TI HA PRESO');
+    return;
+  }
+
+  if (lookingSince !== null && performance.now() - lookingSince > GAME_OVER_LOOK_MS) {
+    triggerGameOver('NON GUARDARLO PIÙ');
+    return;
+  }
+
+  if (looking) {
+    const nearD = 3, farD = 30;
+    const clamped = Math.min(Math.max(distance, nearD), farD);
+    const distFactor = 1 - (clamped - nearD) / (farD - nearD);
+
+    const lookElapsed = lookingSince !== null ? (performance.now() - lookingSince) / GAME_OVER_LOOK_MS : 0;
+    const timeFactor = Math.min(1, lookElapsed);
+
+    const combined = Math.min(1, distFactor * 0.7 + timeFactor * 0.6);
+
+    staticSound.setVolume(0.12 + 0.6 * (combined * combined));
+
+    const staticEl = document.getElementById('static-overlay');
+    const dangerEl = document.getElementById('danger-vignette');
+    if (staticEl) staticEl.style.opacity = (0.04 + 0.5 * combined).toFixed(2);
+    if (dangerEl) dangerEl.style.opacity = (combined * 0.85).toFixed(2);
+  } else {
+    staticSound.setVolume(0);
+    const staticEl = document.getElementById('static-overlay');
+    const dangerEl = document.getElementById('danger-vignette');
+    if (staticEl) staticEl.style.opacity = 0;
+    if (dangerEl) dangerEl.style.opacity = 0;
+  }
+}
+
+function triggerGameOver(message) {
+  if (gameOverTriggered) return;
+  gameOverTriggered = true;
+
+  ambientSound.stop();
+  walkSound.stop();
+  staticSound.setVolume(0.7);
+
+  document.exitPointerLock();
+
+  const screen = document.getElementById('gameover-screen');
+  const textEl = document.getElementById('gameover-text');
+  if (textEl) textEl.textContent = message;
+  if (screen) screen.style.display = 'flex';
+}
+
+document.getElementById('restart-button')?.addEventListener('click', () => {
+  window.location.reload();
+});
+
+let pageSpinTime = 0;
+
+function animate() {
+  if (gameOverTriggered) {
+    renderer.render(scene, camera);
+    return;
+  }
+
+  camera.getWorldDirection(forward);
+  forward.y = 0;
+  forward.normalize();
+  right.crossVectors(forward, camera.up).normalize();
+
+  const movingForward = keys.w && !checkCollision(forward);
+  const movingBack = keys.s && !checkCollision(forward.clone().negate());
+  const movingLeft = keys.a && !checkCollision(right.clone().negate());
+  const movingRight = keys.d && !checkCollision(right);
+
+  if (movingForward) controls.moveForward(speed);
+  if (movingBack) controls.moveForward(-speed);
+  if (movingLeft) controls.moveRight(-speed);
+  if (movingRight) controls.moveRight(speed);
+
+  updateFootsteps(movingForward || movingBack || movingLeft || movingRight);
+
+  pageSpinTime += 0.02;
+  for (const page of pageMeshes) {
+    if (!page.userData.collected) {
+      page.rotation.y = pageSpinTime;
+      page.position.y = 1.3 + Math.sin(pageSpinTime * 1.5 + page.userData.bobOffset) * 0.15;
+    }
+  }
+
+  checkPagePickup();
+  updateSlenderman();
+  updateStatic();
+  renderer.render(scene, camera);
+}
+
+const raycaster = new THREE.Raycaster();
+function checkCollision(direction, distance = 0.5) {
+  const nearbyObjects = collidableObjects.filter(obj =>
+    obj.position.distanceTo(camera.position) < 10
+  );
+  if (nearbyObjects.length === 0) return false;
+  raycaster.set(camera.position, direction);
+  const intersects = raycaster.intersectObjects(nearbyObjects, true);
+  return intersects.length > 0 && intersects[0].distance < distance;
+}
+
+const collidableObjects = [];
+
+const landmarks = [
+  { type: 'rock',      x: 0,   z: 32 },
+  { type: 'log',       x: 24,  z: 22 },
+  { type: 'pillar',    x: 33,  z: -3 },
+  { type: 'tank',      x: 25,  z: -25 },
+  { type: 'brickwall', x: 2,   z: -34 },
+  { type: 'logpile',   x: -22, z: -26 },
+  { type: 'cairn',     x: -34, z: -2 },
+  { type: 'fencewall', x: -25, z: 23 },
+  { type: 'tunnel',    x: -12, z: 44 },
+  { type: 'shackwall', x: 14,  z: 41 },
+];
+
+function isNearSpot(x, z, radius = 14) {
+  for (const p of landmarks) {
+    const dx = x - p.x;
+    const dz = z - p.z;
+    if (Math.sqrt(dx * dx + dz * dz) < radius) return true;
+  }
+  return false;
+}
+
+function generateForestFromModel(scene, count = 400, areaSize = 180) {
+  gltfLoader.load('models/pine_tree.glb', (gltf) => {
+    const treeModel = gltf.scene;
+    let placed = 0;
+    let attempts = 0;
+    const maxAttempts = count * 10;
+    while (placed < count && attempts < maxAttempts) {
+      attempts++;
+      const x = (Math.random() - 0.5) * areaSize;
+      const z = (Math.random() - 0.5) * areaSize;
+      if (isNearSpot(x, z, 14)) continue;
+      const tree = treeModel.clone();
+      tree.position.set(x, 0, z);
+      const scale = 1.5 + Math.random() * 1.5;
+      tree.scale.set(scale, scale, scale);
+      tree.rotation.y = Math.random() * Math.PI * 2;
+      scene.add(tree);
+      const colliderGeometry = new THREE.CylinderGeometry(0.4 * scale, 0.4 * scale, 4 * scale, 6);
+      const colliderMaterial = new THREE.MeshBasicMaterial({ visible: false });
+      const collider = new THREE.Mesh(colliderGeometry, colliderMaterial);
+      collider.position.set(x, 2 * scale, z);
+      scene.add(collider);
+      collidableObjects.push(collider);
+      placed++;
+    }
+    console.log(`Foresta generata: ${placed} alberi piazzati (tentativi: ${attempts})`);
+  });
+}
+
+function generateLandmarks(scene) {
+  const stoneMaterial = new THREE.MeshStandardMaterial({ color: 0x8a8378, roughness: 0.85 });
+  const brickMaterial = new THREE.MeshStandardMaterial({ color: 0x6b3a2e, roughness: 0.9 });
+  const metalMaterial = new THREE.MeshStandardMaterial({ color: 0x55524c, roughness: 0.6, metalness: 0.3 });
+  const woodMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3728, roughness: 0.95 });
+  const tunnelMaterial = new THREE.MeshStandardMaterial({ color: 0x5a5a5a, roughness: 0.9, side: THREE.DoubleSide });
+
+  landmarks.forEach((spot) => {
+    let mesh;
+
+    if (spot.type === 'rock') {
+      const geo = new THREE.DodecahedronGeometry(1.6, 0);
+      mesh = new THREE.Mesh(geo, stoneMaterial);
+      mesh.scale.set(1.8 + Math.random(), 1.2 + Math.random() * 2, 1.8 + Math.random());
+      mesh.position.set(spot.x, 1, spot.z);
+    }
+    if (spot.type === 'log') {
+      const geo = new THREE.CylinderGeometry(1.2, 1.5, 0.8, 12);
+      mesh = new THREE.Mesh(geo, woodMaterial);
+      mesh.rotation.z = Math.PI / 2;
+      mesh.position.set(spot.x, 0.8, spot.z);
+    }
+    if (spot.type === 'pillar') {
+      const geo = new THREE.CylinderGeometry(0.6, 0.8, 8, 8);
+      mesh = new THREE.Mesh(geo, stoneMaterial);
+      mesh.rotation.z = THREE.MathUtils.degToRad(3);
+      mesh.position.set(spot.x, 4, spot.z);
+    }
+    if (spot.type === 'tank') {
+      const geo = new THREE.CylinderGeometry(2, 2, 8, 16);
+      mesh = new THREE.Mesh(geo, metalMaterial);
+      mesh.rotation.z = Math.PI / 2;
+      mesh.position.set(spot.x, 2, spot.z);
+    }
+    if (spot.type === 'brickwall') {
+      const geo = new THREE.BoxGeometry(6, 3, 0.6);
+      mesh = new THREE.Mesh(geo, brickMaterial);
+      mesh.position.set(spot.x, 1.5, spot.z);
+      mesh.rotation.y = Math.random() * Math.PI;
+    }
+    if (spot.type === 'logpile') {
+      mesh = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const geo = new THREE.CylinderGeometry(0.4, 0.45, 2.5, 8);
+        const piece = new THREE.Mesh(geo, woodMaterial);
+        piece.rotation.z = Math.PI / 2;
+        piece.position.set((Math.random() - 0.5) * 1.5, 0.4 + i * 0.5, (Math.random() - 0.5) * 1.5);
+        mesh.add(piece);
+      }
+      mesh.position.set(spot.x, 0, spot.z);
+    }
+    if (spot.type === 'cairn') {
+      mesh = new THREE.Group();
+      for (let i = 0; i < 5; i++) {
+        const geo = new THREE.DodecahedronGeometry(0.5 + Math.random() * 0.4, 0);
+        const piece = new THREE.Mesh(geo, stoneMaterial);
+        piece.position.set((Math.random() - 0.5) * 1.2, 0.4 + i * 0.35, (Math.random() - 0.5) * 1.2);
+        mesh.add(piece);
+      }
+      mesh.position.set(spot.x, 0, spot.z);
+    }
+    if (spot.type === 'fencewall') {
+      const geo = new THREE.BoxGeometry(5, 2, 0.15);
+      mesh = new THREE.Mesh(geo, metalMaterial);
+      mesh.position.set(spot.x, 1, spot.z);
+      mesh.rotation.y = Math.random() * Math.PI;
+    }
+    if (spot.type === 'tunnel') {
+      const geo = new THREE.CylinderGeometry(2.2, 2.2, 6, 16, 1, true);
+      mesh = new THREE.Mesh(geo, tunnelMaterial);
+      mesh.rotation.z = Math.PI / 2;
+      mesh.position.set(spot.x, 2.2, spot.z);
+    }
+    if (spot.type === 'shackwall') {
+      const geo = new THREE.BoxGeometry(4, 3.5, 0.4);
+      mesh = new THREE.Mesh(geo, woodMaterial);
+      mesh.position.set(spot.x, 1.75, spot.z);
+      mesh.rotation.z = THREE.MathUtils.degToRad(6);
+      mesh.rotation.y = Math.random() * Math.PI;
+    }
+
+    mesh.userData.landmarkType = spot.type;
+    scene.add(mesh);
+    collidableObjects.push(mesh);
+  });
+}
+
+const totalPages = 8;
+const pageMeshes = [];
+window.pageMeshes = pageMeshes;
+let collectedPages = 0;
+
+function spawnPages(scene, landmarks, count = 8) {
+  const shuffled = [...landmarks].sort(() => Math.random() - 0.5);
+  const chosen = shuffled.slice(0, count);
+
+  const pageGeometry = new THREE.PlaneGeometry(0.7, 0.95);
+  const pageMaterial = new THREE.MeshStandardMaterial({
+    color: 0xfff4d0,
+    emissive: 0xfff4d0,
+    emissiveIntensity: 0.9,
+    side: THREE.DoubleSide,
+  });
+
+  chosen.forEach((spot) => {
+    const page = new THREE.Mesh(pageGeometry, pageMaterial);
+    const offsetX = (Math.random() - 0.5) * 2;
+    const offsetZ = (Math.random() - 0.5) * 2;
+    page.position.set(spot.x + offsetX, 1.3, spot.z + offsetZ);
+    page.userData.collected = false;
+    page.userData.bobOffset = Math.random() * Math.PI * 2;
+
+
+    scene.add(page);
+    pageMeshes.push(page);
+  });
+
+  updatePageCounter();
+}
+
+function checkPagePickup() {
+  const pickupDistance = 2.0;
+  pageMeshes.forEach((page) => {
+    if (page.userData.collected) return;
+    const dx = camera.position.x - page.position.x;
+    const dz = camera.position.z - page.position.z;
+    const flatDist = Math.sqrt(dx * dx + dz * dz);
+    if (flatDist < pickupDistance) {
+      page.userData.collected = true;
+      scene.remove(page);
+      collectedPages++;
+      updatePageCounter();
+      console.log(`Pagina raccolta! (${collectedPages}/${totalPages})`);
+      if (collectedPages === 1) {
+        activateSlenderman(scene);
+      }
+      if (collectedPages >= totalPages) {
+        triggerWin();
+      }
+    }
+  });
+}
+
+function updatePageCounter() {
+  const el = document.getElementById('page-counter');
+  if (el) el.textContent = `Pagine: ${collectedPages}/${totalPages}`;
+}
+
+let winTriggered = false;
+function triggerWin() {
+  if (winTriggered) return;
+  winTriggered = true;
+  ambientSound.stop();
+  walkSound.stop();
+  if (slenderDrone.isPlaying) slenderDrone.stop();
+  staticSound.setVolume(0);
+  document.exitPointerLock();
+  const screen = document.getElementById('gameover-screen');
+  const textEl = document.getElementById('gameover-text');
+  const faceEl = document.getElementById('gameover-face');
+  const staticEl = document.getElementById('gameover-static');
+  if (textEl) textEl.textContent = 'SEI SOPRAVVISSUTO';
+  if (faceEl) faceEl.style.display = 'none';
+  if (staticEl) staticEl.style.opacity = 0.15;
+  if (screen) screen.style.display = 'flex';
+}
+
+let slenderman = null;
+let slendermanActive = false;
+let lastTeleportTime = 0;
+
+function getTeleportInterval() {
+  const base = 7000;
+  const reduction = collectedPages * 1100;
+  return Math.max(1200, base - reduction);
+}
+
+function getTeleportRadius() {
+  const base = 38;
+  const reduction = collectedPages * 5;
+  return Math.max(9, base - reduction);
+}
+
+function createSlendermanPlaceholder() {
+  const group = new THREE.Group();
+  const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.95 });
+  const bodyGeo = new THREE.CylinderGeometry(0.35, 0.45, 3.2, 8);
+  const body = new THREE.Mesh(bodyGeo, bodyMaterial);
+  body.position.y = 1.8;
+  group.add(body);
+  const headGeo = new THREE.SphereGeometry(0.32, 8, 8);
+  const head = new THREE.Mesh(headGeo, bodyMaterial);
+  head.position.y = 3.55;
+  group.add(head);
+  const armGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6);
+  const armL = new THREE.Mesh(armGeo, bodyMaterial);
+  armL.position.set(-0.5, 1.6, 0);
+  armL.rotation.z = THREE.MathUtils.degToRad(15);
+  group.add(armL);
+  const armR = new THREE.Mesh(armGeo, bodyMaterial);
+  armR.position.set(0.5, 1.6, 0);
+  armR.rotation.z = THREE.MathUtils.degToRad(-15);
+  group.add(armR);
+  return group;
+}
+
+function pickTeleportPosition() {
+  const radius = getTeleportRadius();
+  const maxAttempts = 20;
+  camera.getWorldDirection(forward);
+  for (let i = 0; i < maxAttempts; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = radius * 0.5 + Math.random() * radius * 0.5;
+    const x = camera.position.x + Math.sin(angle) * dist;
+    const z = camera.position.z + Math.cos(angle) * dist;
+    const toCandidate = new THREE.Vector3(x - camera.position.x, 0, z - camera.position.z).normalize();
+    const dot = forward.dot(toCandidate);
+    if (dot < 0.4) {
+      return { x, z };
+    }
+  }
+  const behindAngle = Math.atan2(-forward.x, -forward.z);
+  return {
+    x: camera.position.x + Math.sin(behindAngle) * radius * 0.6,
+    z: camera.position.z + Math.cos(behindAngle) * radius * 0.6,
+  };
+}
+
+function teleportSlenderman() {
+  if (!slenderman) return;
+  const pos = pickTeleportPosition();
+  const feetOffset = slenderman.userData.feetOffset || 0;
+  slenderman.position.set(pos.x, feetOffset, pos.z);
+  console.log('Slenderman teletrasportato a', pos.x.toFixed(1), pos.z.toFixed(1));
+}
+
+function isLookingAtSlenderman() {
+  if (!slenderman) return false;
+  camera.getWorldDirection(forward);
+  const toSlender = new THREE.Vector3(
+    slenderman.position.x - camera.position.x,
+    0,
+    slenderman.position.z - camera.position.z
+  ).normalize();
+  const dot = forward.dot(toSlender);
+  return dot > 0.5;
+}
+
+function attachSlenderDrone() {
+  if (!slenderman || !slenderDroneBuffer) return;
+  if (slenderDrone.parent) return;
+  slenderDrone.setBuffer(slenderDroneBuffer);
+  slenderDrone.setLoop(true);
+  slenderDrone.setRefDistance(8);
+  slenderDrone.setMaxDistance(45);
+  slenderDrone.setRolloffFactor(2);
+  slenderDrone.setVolume(0.6);
+  slenderman.add(slenderDrone);
+  slenderDrone.play();
+}
+
+function activateSlenderman(scene) {
+  if (slendermanActive) return;
+  slendermanActive = true;
+  gltfLoader.load(
+    'models/slander.glb',
+    (gltf) => {
+      slenderman = gltf.scene;
+      const box = new THREE.Box3().setFromObject(slenderman);
+      const size = box.getSize(new THREE.Vector3());
+      const targetHeight = 3.8;
+      const scaleFactor = targetHeight / size.y;
+      slenderman.scale.setScalar(scaleFactor);
+      const scaledBox = new THREE.Box3().setFromObject(slenderman);
+      slenderman.userData.feetOffset = 2.084498292125314;
+      scene.add(slenderman);
+      teleportSlenderman();
+      lastTeleportTime = performance.now();
+      attachSlenderDrone();
+      console.log('Slenderman attivato (modello caricato).');
+    },
+    undefined,
+    (error) => {
+      console.error('Errore caricamento modello Slenderman, uso il placeholder:', error);
+      slenderman = createSlendermanPlaceholder();
+      scene.add(slenderman);
+      teleportSlenderman();
+      lastTeleportTime = performance.now();
+      attachSlenderDrone();
+    }
+  );
+}
+
+function updateSlenderman() {
+  if (!slendermanActive) return;
+  if (isLookingAtSlenderman()) {
+    lastTeleportTime = performance.now();
+    return;
+  }
+  const now = performance.now();
+  if (now - lastTeleportTime > getTeleportInterval()) {
+    teleportSlenderman();
+    lastTeleportTime = now;
+  }
+}
+
+function addLighting(scene){
+  scene.add(camera);
+  const flashlight = new THREE.SpotLight(0xFFFFFF, 2);
+  flashlight.angle = Math.PI / 8;
+  flashlight.penumbra = 0.4;
+  flashlight.decay = 1;
+  flashlight.distance = 60;
+  camera.add(flashlight);
+  camera.add(flashlight.target);
+  flashlight.target.position.set(0, 0.5, -1);
+}
+
+function generateMap(scene){
+  const geometry = new THREE.PlaneGeometry(300, 300);
+  const textureLoader = new THREE.TextureLoader();
+  const grassTexture = textureLoader.load('textures/grass.png');
+  grassTexture.wrapS = THREE.RepeatWrapping;
+  grassTexture.wrapT = THREE.RepeatWrapping;
+  grassTexture.repeat.set(50, 50);
+  grassTexture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.MeshStandardMaterial({ map: grassTexture });
+  const plane = new THREE.Mesh(geometry, material);
+  plane.rotation.x = -Math.PI / 2;
+  scene.add(plane);
+}
+
+function createPerimeterFence(scene, mapSize, fenceHeight = 2.5) {
+  const halfSize = mapSize / 2;
+  const textureLoader = new THREE.TextureLoader();
+  const fenceTexture = textureLoader.load('textures/fence.png');
+  fenceTexture.wrapS = THREE.RepeatWrapping;
+  fenceTexture.colorSpace = THREE.SRGBColorSpace;
+  fenceTexture.repeat.set(mapSize / 5, 1);
+  const fenceMaterial = new THREE.MeshStandardMaterial({
+    map: fenceTexture,
+    transparent: true,
+    side: THREE.DoubleSide,
+  });
+  const sides = [
+    { x: 0, z: -halfSize, rotY: 0 },
+    { x: 0, z: halfSize, rotY: 0 },
+    { x: -halfSize, z: 0, rotY: Math.PI / 2 },
+    { x: halfSize, z: 0, rotY: Math.PI / 2 },
+  ];
+  sides.forEach((s) => {
+    const fenceGeometry = new THREE.PlaneGeometry(mapSize, fenceHeight);
+    const fence = new THREE.Mesh(fenceGeometry, fenceMaterial);
+    fence.position.set(s.x, fenceHeight / 2, s.z);
+    fence.rotation.y = s.rotY;
+    scene.add(fence);
+    collidableObjects.push(fence);
+  });
+}
+
+const pathPoints = [
+  { x:   0, z:   0, w: 4.0 },
+  { x:   6, z:  11, w: 3.2 },
+  { x:  -3, z:  19, w: 2.6 },
+  { x:  10, z:  28, w: 3.8 },
+  { x:  18, z:  33, w: 2.4 },
+  { x:  12, z:  47, w: 4.2 },
+  { x:  -8, z:  52, w: 3.0 },
+  { x: -19, z:  44, w: 2.2 },
+  { x: -28, z:  58, w: 3.6 },
+  { x: -16, z:  72, w: 2.8 },
+];
+
+function createGravelPath(scene, pathPoints) {
+  const gravelTextureLoader = new THREE.TextureLoader();
+  for (let i = 0; i < pathPoints.length - 1; i++) {
+    const start = pathPoints[i];
+    const end = pathPoints[i + 1];
+    const dx = end.x - start.x;
+    const dz = end.z - start.z;
+    const length = Math.sqrt(dx * dx + dz * dz);
+    const angle = Math.atan2(dx, dz);
+    const segWidth = ((start.w ?? 4) + (end.w ?? 4)) / 2;
+    const gravelTexture = gravelTextureLoader.load(
+      'textures/gravel.png',
+      undefined,
+      undefined,
+      (error) => console.error('Errore caricamento gravel.png:', error)
+    );
+    gravelTexture.wrapS = THREE.RepeatWrapping;
+    gravelTexture.wrapT = THREE.RepeatWrapping;
+    gravelTexture.colorSpace = THREE.SRGBColorSpace;
+    const repeatY = Math.max(1, Math.round(length / 3));
+    gravelTexture.repeat.set(1, repeatY);
+    const material = new THREE.MeshStandardMaterial({
+      map: gravelTexture,
+      roughness: 0.55,
+      metalness: 0.08,
+      color: 0xaaaaaa,
+    });
+    const segmentGeometry = new THREE.PlaneGeometry(
+      segWidth,
+      length,
+      1,
+      Math.max(2, Math.round(length / 5))
+    );
+    const posAttr = segmentGeometry.attributes.position;
+    for (let v = 0; v < posAttr.count; v++) {
+      const z = posAttr.getZ(v);
+      posAttr.setZ(v, z + (Math.random() - 0.5) * 0.04);
+    }
+    posAttr.needsUpdate = true;
+    segmentGeometry.computeVertexNormals();
+    const segment = new THREE.Mesh(segmentGeometry, material);
+    segment.rotation.x = -Math.PI / 2;
+    segment.rotation.z = -angle;
+    segment.rotation.z += (Math.random() - 0.5) * 0.08;
+    segment.position.set(
+      (start.x + end.x) / 2,
+      0.05,
+      (start.z + end.z) / 2
+    );
+    segment.renderOrder = 1;
+    scene.add(segment);
+  }
+  addPathDebris(scene, pathPoints);
+}
+
+function addPathDebris(scene, pathPoints, debrisPerSegment = 18) {
+  const rockGeometry = new THREE.DodecahedronGeometry(0.15, 0);
+  const rockMaterial = new THREE.MeshStandardMaterial({
+    color: 0x5a5650,
+    roughness: 1,
+    metalness: 0,
+  });
+  for (let i = 0; i < pathPoints.length - 1; i++) {
+    const start = pathPoints[i];
+    const end = pathPoints[i + 1];
+    const segWidth = ((start.w ?? 4) + (end.w ?? 4)) / 2;
+    for (let j = 0; j < debrisPerSegment; j++) {
+      const t = Math.random();
+      const spread = segWidth * 1.1;
+      const x = start.x + (end.x - start.x) * t + (Math.random() - 0.5) * spread;
+      const z = start.z + (end.z - start.z) * t + (Math.random() - 0.5) * spread;
+      const rock = new THREE.Mesh(rockGeometry, rockMaterial);
+      rock.position.set(x, 0.08, z);
+      const s = 0.4 + Math.random() * 1.4;
+      rock.scale.set(s, s * 0.6, s);
+      rock.rotation.set(
+        Math.random() * 0.4,
+        Math.random() * Math.PI * 2,
+        Math.random() * 0.4
+      );
+      rock.renderOrder = 1;
+      scene.add(rock);
+    }
+  }
+}
+
+function Main(){
+  renderer.setAnimationLoop(animate);
+  generateMap(scene);
+  addLighting(scene);
+  createGravelPath(scene, pathPoints);
+  generateForestFromModel(scene, 600, 180);
+  generateLandmarks(scene);
+  spawnPages(scene, landmarks, 8);
+  createPerimeterFence(scene, 300);
+}
+
+Main();
+  </script>
+</body>
+</html>
